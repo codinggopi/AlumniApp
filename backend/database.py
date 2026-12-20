@@ -1,3 +1,4 @@
+import importlib.util
 import os
 from typing import Optional
 
@@ -16,11 +17,9 @@ def normalize_database_url(raw_url: Optional[str]) -> str:
     # Prefer psycopg (v3) on PostgreSQL URLs without an explicit driver when installed.
     # Falls back to plain postgresql:// (e.g., psycopg2) if psycopg v3 is not installed locally.
     if raw_url.startswith("postgresql://"):
-        try:
-            import psycopg  # noqa: F401
+        if importlib.util.find_spec("psycopg") is not None:
             return raw_url.replace("postgresql://", "postgresql+psycopg://", 1)
-        except ImportError:
-            return raw_url
+        return raw_url
 
     return raw_url
 
