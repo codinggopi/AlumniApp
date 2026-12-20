@@ -47,13 +47,18 @@ def _hash_otp(otp: str) -> str:
 
 # ── DB-backed OTP store ────────────────────────────────────────────────────
 
-def store_otp(email: str, otp: str):
-    try:
-        from database import SessionLocal
-        import models
-    except ImportError:
+def _get_db_modules():
+    if __package__:
         from .database import SessionLocal
         from . import models
+    else:
+        from database import SessionLocal
+        import models
+    return SessionLocal, models
+
+
+def store_otp(email: str, otp: str):
+    SessionLocal, models = _get_db_modules()
 
     db = SessionLocal()
     try:
@@ -77,12 +82,7 @@ def store_otp(email: str, otp: str):
 
 
 def verify_stored_otp(email: str, otp: str) -> bool:
-    try:
-        from database import SessionLocal
-        import models
-    except ImportError:
-        from .database import SessionLocal
-        from . import models
+    SessionLocal, models = _get_db_modules()
 
     db = SessionLocal()
     try:
@@ -110,12 +110,7 @@ def verify_stored_otp(email: str, otp: str) -> bool:
 
 
 def clear_otp(email: str):
-    try:
-        from database import SessionLocal
-        import models
-    except ImportError:
-        from .database import SessionLocal
-        from . import models
+    SessionLocal, models = _get_db_modules()
 
     db = SessionLocal()
     try:

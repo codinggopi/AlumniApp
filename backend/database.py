@@ -11,16 +11,29 @@ def normalize_database_url(raw_url: Optional[str]) -> str:
 
     # Some hosting providers expose postgres://; SQLAlchemy expects postgresql://
     if raw_url.startswith("postgres://"):
-        return raw_url.replace("postgres://", "postgresql://", 1)
+        raw_url = raw_url.replace("postgres://", "postgresql://", 1)
+
+    # Prefer psycopg (v3) on PostgreSQL URLs without an explicit driver when installed.
+    # Falls back to plain postgresql:// (e.g., psycopg2) if psycopg v3 is not installed locally.
+    if raw_url.startswith("postgresql://"):
+        try:
+            import psycopg  # noqa: F401
+            return raw_url.replace("postgresql://", "postgresql+psycopg://", 1)
+        except ImportError:
+            return raw_url
 
     return raw_url
 
 
 DATABASE_URL = normalize_database_url(os.getenv("DATABASE_URL"))
 
-connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+is_sqlite = DATABASE_URL.startswith("sqlite")
+connect_args = {"check_same_thread": False} if is_sqlite else {}
+engine_kwargs = {"connect_args": connect_args, "pool_pre_ping": True}
+if not is_sqlite:
+    engine_kwargs["pool_recycle"] = 300
 
-engine = create_engine(DATABASE_URL, connect_args=connect_args)
+engine = create_engine(DATABASE_URL, **engine_kwargs)
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -47,9 +60,9 @@ def get_session():
 
 
 def init_db():
-    try:
+    if __package__:
         from . import models
-    except (ImportError, ValueError):
+    else:
         import models
 
     models.Base.metadata.create_all(bind=engine)
@@ -58,9 +71,9 @@ def init_db():
 
 
 def seed_admin():
-    try:
+    if __package__:
         from . import models, auth
-    except (ImportError, ValueError):
+    else:
         import models
         import auth
     db = SessionLocal()
@@ -167,9 +180,9 @@ def ensure_schema_updates():
             with engine.begin() as connection:
                 connection.execute(text("DROP TABLE feedback"))
             # Let create_all recreate it with the new schema
-            try:
+            if __package__:
                 from . import models
-            except (ImportError, ValueError):
+            else:
                 import models
             models.Base.metadata.tables["feedback"].create(bind=engine)
         else:

@@ -15,11 +15,11 @@ from fastapi.openapi.utils import get_openapi
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-try:
+if __package__:
     from .auth import ALGORITHM, OTP_EXPIRY_MINUTES, SECRET_KEY, clear_otp, create_access_token, hash_password, send_otp_email, send_otp_email_change, verify_password, verify_stored_otp
     from .database import get_session, init_db
     from . import models
-except ImportError:
+else:
     from auth import ALGORITHM, OTP_EXPIRY_MINUTES, SECRET_KEY, clear_otp, create_access_token, hash_password, send_otp_email, send_otp_email_change, verify_password, verify_stored_otp
     from database import get_session, init_db
     import models
@@ -1305,6 +1305,11 @@ def upload_file(
         return {"status": "uploaded", "url": result["secure_url"]}
 
     # Fallback: local disk (dev only — not persistent on Render)
+    if UPLOAD_DIR is None:
+        raise HTTPException(
+            status_code=501,
+            detail="Local uploads are disabled in this environment. Configure CLOUDINARY_URL.",
+        )
     import time
     ext = os.path.splitext(file.filename)[1]
     filename = f"common_{int(time.time() * 1000)}{ext}".replace(" ", "_")

@@ -10,9 +10,9 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
-try:
+if __package__:
     from .database import Base
-except ImportError:
+else:
     from database import Base
 
 
