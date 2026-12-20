@@ -24,10 +24,21 @@ class _AlumniQAScreenState extends State<AlumniQAScreen> {
     try {
       final res = await ApiService().get('/feedback/received');
       if (res.statusCode == 200 && mounted) {
-        final data = jsonDecode(res.body) as List;
-        final avg = data.isEmpty
-            ? 0.0
-            : data.map((f) => (f['rating'] as int)).reduce((a, b) => a + b) / data.length;
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> data;
+        double avg;
+        if (decoded is Map<String, dynamic>) {
+          data = (decoded['feedbacks'] as List?) ?? [];
+          avg = (decoded['average_rating'] as num?)?.toDouble() ?? 0.0;
+        } else if (decoded is List) {
+          data = decoded;
+          avg = data.isEmpty
+              ? 0.0
+              : data.map((f) => (f['rating'] as int)).reduce((a, b) => a + b) / data.length;
+        } else {
+          data = [];
+          avg = 0.0;
+        }
         setState(() {
           _feedbacks = data;
           _avgRating = avg;

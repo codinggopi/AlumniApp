@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../../models/event.dart';
-import '../../services/api_service.dart';
 // ...existing imports
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';

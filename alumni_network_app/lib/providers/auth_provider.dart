@@ -43,7 +43,7 @@ class AuthProvider with ChangeNotifier {
         await checkAuth();
         _isLoading = false;
         notifyListeners();
-        return true;
+        return isAuthenticated;
       }
     } catch (e) {
       debugPrint('Login error: $e');

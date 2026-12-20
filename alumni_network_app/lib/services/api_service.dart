@@ -4,7 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class ApiService {
   static const String baseUrl = 'https://alumni-app-virid.vercel.app';
-  // static const String baseUrl = 'https://callum-unstigmatic-yappingly.ngrok-free.dev';
+  // static const String baseUrl =
+  //     'https://callum-unstigmatic-yappingly.ngrok-free.dev';
 
   static const String _tokenKey = 'access_token';
 
@@ -54,7 +55,10 @@ class ApiService {
 
   Future<http.Response> get(String endpoint) async {
     final token = await getToken();
-    final request = http.get(Uri.parse('$baseUrl$endpoint'), headers: _headers(token));
+    final request = http.get(
+      Uri.parse('$baseUrl$endpoint'),
+      headers: _headers(token),
+    );
     // No timeout for auth/me — called right after login
     if (endpoint.contains('auth/me') || endpoint.contains('auth')) {
       return request;
@@ -76,7 +80,8 @@ class ApiService {
       return request;
     }
 
-    final timeout = (endpoint.contains('otp') || endpoint.contains('email-change'))
+    final timeout =
+        (endpoint.contains('otp') || endpoint.contains('email-change'))
         ? const Duration(seconds: 30)
         : const Duration(seconds: 15);
 
@@ -107,8 +112,10 @@ class ApiService {
     String filename,
   ) async {
     final token = await getToken();
-    final request =
-        http.MultipartRequest('POST', Uri.parse('$baseUrl$endpoint'));
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('$baseUrl$endpoint'),
+    );
 
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     request.headers['ngrok-skip-browser-warning'] = 'true';
@@ -120,11 +127,12 @@ class ApiService {
     return request.send().timeout(const Duration(seconds: 30));
   }
 
-  Future<http.StreamedResponse> upload(
-      String endpoint, String filePath) async {
+  Future<http.StreamedResponse> upload(String endpoint, String filePath) async {
     final token = await getToken();
-    final request =
-        http.MultipartRequest('POST', Uri.parse('$baseUrl$endpoint'));
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('$baseUrl$endpoint'),
+    );
 
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     request.headers['ngrok-skip-browser-warning'] = 'true';

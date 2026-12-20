@@ -882,26 +882,26 @@ class _DashboardViewState extends State<DashboardView> {
         QuickAction(
           id: 'alumni',
           icon: Icons.group_work,
-          title: 'All Alumnies',
+          title: 'All Alumni',
           color: Colors.teal,
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) =>
-                  const UserListScreen(role: 'alumni', title: 'All Alumnies'),
+                  const UserListScreen(role: 'alumni', title: 'All Alumni'),
             ),
           ),
         ),
         QuickAction(
           id: 'staff',
           icon: Icons.badge,
-          title: 'All Staffs',
+          title: 'All Staff',
           color: const Color.fromARGB(255, 120, 45, 130),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) =>
-                  const UserListScreen(role: 'staff', title: 'All Staffs'),
+                  const UserListScreen(role: 'staff', title: 'All Staff'),
             ),
           ),
         ),
@@ -984,26 +984,26 @@ class _DashboardViewState extends State<DashboardView> {
         QuickAction(
           id: 'alumni',
           icon: Icons.group_work,
-          title: 'All Alumnies',
+          title: 'All Alumni',
           color: Colors.teal,
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) =>
-                  const UserListScreen(role: 'alumni', title: 'All Alumnies'),
+                  const UserListScreen(role: 'alumni', title: 'All Alumni'),
             ),
           ),
         ),
         QuickAction(
           id: 'staff',
           icon: Icons.badge,
-          title: 'All Staffs',
+          title: 'All Staff',
           color: const Color.fromARGB(255, 150, 36, 162),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) =>
-                  const UserListScreen(role: 'staff', title: 'All Staffs'),
+                  const UserListScreen(role: 'staff', title: 'All Staff'),
             ),
           ),
         ),
@@ -1083,14 +1083,17 @@ class _AdminStatsWidgetState extends State<_AdminStatsWidget> {
   Future<void> _fetchStats() async {
     try {
       final response = await ApiService().get('/admin/stats');
+      if (!mounted) return;
       if (response.statusCode == 200) {
         setState(() {
           _stats = jsonDecode(response.body);
           _loading = false;
         });
+      } else {
+        setState(() => _loading = false);
       }
     } catch (_) {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 

@@ -100,7 +100,10 @@ class _AiChatScreenState extends State<AiChatScreen> {
   final List<_Msg> _messages = [];
   bool _loading = false;
 
-  static const _storageKey = 'ai_agent_chat_history';
+  String get _storageKey {
+    final userId = Provider.of<AuthProvider>(context, listen: false).user?.userId;
+    return userId != null ? 'ai_agent_chat_history_$userId' : 'ai_agent_chat_history';
+  }
 
   String get _userRole => Provider.of<AuthProvider>(context, listen: false).user?.role ?? 'student';
   String get _userName => Provider.of<AuthProvider>(context, listen: false).user?.fullName.split(' ').first ?? 'there';

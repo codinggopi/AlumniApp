@@ -1,4 +1,3 @@
-import random
 import smtplib
 import os
 import hashlib
@@ -100,7 +99,7 @@ def verify_stored_otp(email: str, otp: str) -> bool:
             db.commit()
             return False
 
-        if entry.otp == _hash_otp(otp):
+        if hmac.compare_digest(entry.otp, _hash_otp(otp)):
             db.delete(entry)  # prevent reuse
             db.commit()
             return True
@@ -137,7 +136,10 @@ def send_email(email: str, otp: str, purpose: str = "reset"):
         print(f"[OTP] SMTP_EMAIL={'SET' if sender_email else 'NOT SET'}, SMTP_PASSWORD={'SET' if sender_password else 'NOT SET'}")
 
     if not sender_email or not sender_password:
-        print("[OTP] SMTP not configured — OTP printed above.")
+        if os.getenv("ENV") == "dev":
+            print("[OTP] SMTP not configured — OTP printed above.")
+        else:
+            print("[OTP] SMTP not configured — email not sent.")
         return
 
     from email.mime.multipart import MIMEMultipart

@@ -25,6 +25,7 @@ class _StudentDashboardState extends State<StudentDashboard> with RouteAware {
   int _streak = 0;
   int _longestStreak = 0;
   List<String> _checkinHistory = [];
+  final Set<String> _completedWeeklyGoals = {};
   final RouteObserver<ModalRoute<void>> _routeObserver = RouteObserver<ModalRoute<void>>();
 
   @override
@@ -32,6 +33,43 @@ class _StudentDashboardState extends State<StudentDashboard> with RouteAware {
     super.initState();
     _fetchDashboard();
     _doCheckIn();
+    _loadWeeklyGoals();
+  }
+
+  String _weeklyGoalsStorageKey() {
+    final userId = Provider.of<AuthProvider>(context, listen: false).user?.userId ?? 0;
+    final now = DateTime.now();
+    final monday = DateTime(now.year, now.month, now.day - (now.weekday - 1));
+    final weekStr = '${monday.year}-${monday.month.toString().padLeft(2, '0')}-${monday.day.toString().padLeft(2, '0')}';
+    return 'weekly_goals_${userId}_$weekStr';
+  }
+
+  Future<void> _loadWeeklyGoals() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_weeklyGoalsStorageKey()) ?? [];
+      if (mounted) {
+        setState(() {
+          _completedWeeklyGoals
+            ..clear()
+            ..addAll(saved);
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleWeeklyGoal(String goalId) async {
+    setState(() {
+      if (_completedWeeklyGoals.contains(goalId)) {
+        _completedWeeklyGoals.remove(goalId);
+      } else {
+        _completedWeeklyGoals.add(goalId);
+      }
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_weeklyGoalsStorageKey(), _completedWeeklyGoals.toList());
+    } catch (_) {}
   }
 
   @override
@@ -634,22 +672,22 @@ class _StudentDashboardState extends State<StudentDashboard> with RouteAware {
 
   // ── 6. Weekly Goals ────────────────────────────────────────────────────────
   Widget _buildWeeklyChallenge() {
-    final stats = _data?['stats'] ?? {};
-    final connections = (stats['connections'] ?? 0) as int;
     final theme = Theme.of(context);
 
     final goals = [
       _GoalItem(
+        id: 'connect_3_alumni',
         icon: '🤝',
         label: 'Connect with 3 alumni',
-        current: connections.clamp(0, 3),
-        target: 3,
+        current: _completedWeeklyGoals.contains('connect_3_alumni') ? 1 : 0,
+        target: 1,
         color: theme.primaryColor,
       ),
       _GoalItem(
+        id: 'book_mentorship',
         icon: '🎓',
         label: 'Book a mentorship session',
-        current: _checkinHistory.isNotEmpty ? 1 : 0,
+        current: _completedWeeklyGoals.contains('book_mentorship') ? 1 : 0,
         target: 1,
         color: const Color(0xFF00897B),
       ),
@@ -699,38 +737,52 @@ class _StudentDashboardState extends State<StudentDashboard> with RouteAware {
             ),
         ]),
         const SizedBox(height: 12),
-        ...goals.map((g) => Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Text(g.icon, style: const TextStyle(fontSize: 14)),
-              const SizedBox(width: 8),
-              Expanded(child: Text(g.label,
-                  style: theme.textTheme.bodyMedium?.copyWith(fontSize: 13, fontWeight: FontWeight.w500))),
-              Text('${g.current}/${g.target}',
-                  style: TextStyle(
-                      fontSize: 12,
+        ...goals.map((g) {
+          final isDone = g.current >= g.target;
+          return InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => _toggleWeeklyGoal(g.id),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 10, top: 2),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Text(g.icon, style: const TextStyle(fontSize: 14)),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(g.label,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        decoration: isDone ? TextDecoration.lineThrough : null,
+                      ))),
+                  Text(
+                    isDone ? 'Done' : 'Mark done',
+                    style: TextStyle(
+                      fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: g.current >= g.target ? g.color : theme.textTheme.bodySmall?.color)),
-              const SizedBox(width: 6),
-              Icon(
-                g.current >= g.target ? Icons.check_circle : Icons.radio_button_unchecked,
-                size: 18,
-                color: g.current >= g.target ? g.color : theme.dividerColor,
-              ),
-            ]),
-            const SizedBox(height: 4),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: (g.current / g.target).clamp(0.0, 1.0),
-                backgroundColor: g.color.withValues(alpha: 0.1),
-                color: g.color,
-                minHeight: 5,
-              ),
+                      color: isDone ? g.color : theme.textTheme.bodySmall?.color,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    isDone ? Icons.check_circle : Icons.radio_button_unchecked,
+                    size: 20,
+                    color: isDone ? g.color : theme.dividerColor,
+                  ),
+                ]),
+                const SizedBox(height: 4),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: isDone ? 1.0 : 0.0,
+                    backgroundColor: g.color.withValues(alpha: 0.1),
+                    color: g.color,
+                    minHeight: 5,
+                  ),
+                ),
+              ]),
             ),
-          ]),
-        )),
+          );
+        }),
       ]),
     );
   }
@@ -1090,12 +1142,14 @@ class _StudentDashboardState extends State<StudentDashboard> with RouteAware {
 }
 
 class _GoalItem {
+  final String id;
   final String icon;
   final String label;
   final int current;
   final int target;
   final Color color;
   const _GoalItem({
+    required this.id,
     required this.icon,
     required this.label,
     required this.current,

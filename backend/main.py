@@ -16,17 +16,15 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 try:
-    from .auth import ALGORITHM, SECRET_KEY, clear_otp, create_access_token, hash_password, send_otp_email, send_otp_email_change, verify_password, verify_stored_otp
+    from .auth import ALGORITHM, OTP_EXPIRY_MINUTES, SECRET_KEY, clear_otp, create_access_token, hash_password, send_otp_email, send_otp_email_change, verify_password, verify_stored_otp
     from .database import get_session, init_db
     from . import models
 except ImportError:
-    from auth import ALGORITHM, SECRET_KEY, clear_otp, create_access_token, hash_password, send_otp_email, send_otp_email_change, verify_password, verify_stored_otp
+    from auth import ALGORITHM, OTP_EXPIRY_MINUTES, SECRET_KEY, clear_otp, create_access_token, hash_password, send_otp_email, send_otp_email_change, verify_password, verify_stored_otp
     from database import get_session, init_db
     import models
 from jose import JWTError, jwt
 
-
-init_db()
 
 tags_metadata = [
     {"name": "auth",         "description": "Authentication — login, register, OTP, password reset, FCM token."},
@@ -96,7 +94,6 @@ else:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "*",
         "http://localhost:3000",
         "http://localhost:5000",
         "http://localhost:8000",
@@ -252,9 +249,6 @@ class ProfileUpdateRequest(BaseModel):
     designation: Optional[str] = None
     responsibilities: Optional[str] = None
     educational_details: Optional[str] = None
-    skills: Optional[str] = None
-    interests: Optional[str] = None
-    resume_url: Optional[str] = None
 
 
 def payload_dict(payload: BaseModel):
@@ -443,7 +437,7 @@ def home():
 @app.post("/send-otp", tags=["auth"])
 def send_otp(payload: SendOtpRequest):
     send_otp_email(payload.email)
-    return {"message": "OTP sent", "expires_in_minutes": 5}
+    return {"message": "OTP sent", "expires_in_minutes": OTP_EXPIRY_MINUTES}
 
 
 @app.post("/auth/register", tags=["auth"])
@@ -598,8 +592,6 @@ def login_with_password(payload: AuthLoginRequest, db: Session = Depends(get_db)
         models.User.role == role,
     ).first()
 
-    print(payload)
-
     if not user:
         print(f"Login failed: User '{payload.email}' with role '{role}' not found.")
         raise HTTPException(status_code=401, detail="Invalid email, role, or password")
@@ -643,8 +635,13 @@ def save_fcm_token(
 
 
 @app.post("/auth/test-fcm", tags=["auth"])
-def test_fcm_notification(db: Session = Depends(get_db)):
-    """Send a test FCM push to all admin devices. No auth required — for testing only."""
+def test_fcm_notification(
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Send a test FCM push to all admin devices (admin only)."""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can trigger test notifications")
     admins = db.query(models.User).filter(
         models.User.role == "admin",
         models.User.fcm_token.isnot(None),
@@ -692,16 +689,20 @@ def verify_otp(payload: VerifyOtpRequest, db: Session = Depends(get_db)):
     if not verify_stored_otp(payload.email, payload.otp):
         raise HTTPException(status_code=400, detail="Invalid OTP")
 
-    role = ensure_role(payload.role, {"student", "alumni", "admin", "staff"})
+    # Never allow self-escalation to admin/staff via OTP verification.
+    role = ensure_role(payload.role, {"student", "alumni"})
 
     user = db.query(models.User).filter(models.User.email == payload.email).first()
-    if not user:
+    if user:
+        # Existing accounts cannot change their role via OTP.
+        if user.role != role:
+            raise HTTPException(status_code=403, detail="Cannot change account role via OTP")
+    else:
         user = models.User(email=payload.email, full_name=payload.full_name, role=role)
         db.add(user)
         db.flush()
 
     user.full_name = payload.full_name
-    user.role = role
     user.phone = payload.phone
     user.department = payload.department
     user.graduation_year = payload.graduation_year
@@ -749,6 +750,7 @@ def list_alumni(
     company: Optional[str] = None,
     city: Optional[str] = None,
     job_title: Optional[str] = None,
+    current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     query = db.query(models.User, models.AlumniProfile).join(
@@ -1026,7 +1028,11 @@ def list_staff_contacts(
 
 
 @app.get("/profile/{user_id}", tags=["profile"])
-def get_profile(user_id: int, db: Session = Depends(get_db)):
+def get_profile(
+    user_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     user = get_user_by_id(db, user_id)
     data = serialize_user(user)
 
@@ -1057,11 +1063,18 @@ def get_profile(user_id: int, db: Session = Depends(get_db)):
 
 @app.get("/auth/me", tags=["auth"])
 def read_users_me(current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return get_profile(current_user.user_id, db)
+    return get_profile(current_user.user_id, current_user, db)
 
 
 @app.patch("/profile/{user_id}", tags=["profile"])
-def update_profile(user_id: int, payload: ProfileUpdateRequest, db: Session = Depends(get_db)):
+def update_profile(
+    user_id: int,
+    payload: ProfileUpdateRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.user_id != user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to update this profile")
     user = get_user_by_id(db, user_id)
     updates = payload.model_dump(exclude_unset=True) if hasattr(payload, "model_dump") else payload.dict(exclude_unset=True)
 
@@ -1128,7 +1141,13 @@ def admin_change_email(payload: EmailChangeRequest, current_user: models.User = 
 
 
 @app.post("/profile/request-email-change", tags=["profile"])
-def request_email_change(payload: EmailChangeRequest, db: Session = Depends(get_db)):
+def request_email_change(
+    payload: EmailChangeRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.user_id != payload.user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to change this email")
     user = get_user_by_id(db, payload.user_id)
 
     # Check new email not already taken
@@ -1144,7 +1163,13 @@ def request_email_change(payload: EmailChangeRequest, db: Session = Depends(get_
 
 
 @app.post("/profile/verify-email-change", tags=["profile"])
-def verify_email_change(payload: EmailChangeVerifyRequest, db: Session = Depends(get_db)):
+def verify_email_change(
+    payload: EmailChangeVerifyRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.user_id != payload.user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to change this email")
     if not verify_stored_otp(payload.new_email, payload.otp):
         raise HTTPException(status_code=400, detail="Invalid or expired OTP")
 
@@ -1220,13 +1245,29 @@ def delete_profile(user_id: int, current_user: models.User = Depends(get_current
 
 
 @app.post("/profile/{user_id}/resume", tags=["profile"])
-def upload_resume(user_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+def upload_resume(
+    user_id: int,
+    file: UploadFile = File(...),
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.user_id != user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to upload resume for this user")
     user = get_user_by_id(db, user_id)
 
     if user.role != "student":
         raise HTTPException(status_code=400, detail="Resume upload is only available for student users")
 
-    filename = f"user_{user_id}_{file.filename}".replace(" ", "_")
+    if UPLOAD_DIR is None:
+        raise HTTPException(status_code=501, detail="Local uploads are disabled in this environment")
+
+    import uuid
+    raw_name = os.path.basename(file.filename or "resume.pdf")
+    ext = os.path.splitext(raw_name)[1].lower()
+    if ext not in {".pdf", ".doc", ".docx"}:
+        raise HTTPException(status_code=400, detail="Only PDF, DOC, or DOCX resumes are allowed")
+
+    filename = f"user_{user_id}_{uuid.uuid4().hex}{ext}"
     file_path = os.path.join(UPLOAD_DIR, filename)
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
@@ -1243,7 +1284,10 @@ def upload_resume(user_id: int, file: UploadFile = File(...), db: Session = Depe
 
 
 @app.post("/upload", tags=["common"])
-def upload_file(file: UploadFile = File(...)):
+def upload_file(
+    file: UploadFile = File(...),
+    current_user: models.User = Depends(get_current_user),
+):
     cloudinary_url = os.getenv("CLOUDINARY_URL")
 
     if cloudinary_url:
@@ -1271,12 +1315,18 @@ def upload_file(file: UploadFile = File(...)):
 
 
 @app.post("/internships", tags=["internships"])
-def create_internship(payload: InternshipCreate, db: Session = Depends(get_db)):
-    user = get_user_by_id(db, payload.posted_by)
-    if user.role != "alumni":
-        raise HTTPException(status_code=400, detail="Only alumni users can post internships")
+def create_internship(
+    payload: InternshipCreate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role != "alumni":
+        raise HTTPException(status_code=403, detail="Only alumni users can post internships")
+    user = current_user
+    internship_data = payload_dict(payload)
+    internship_data["posted_by"] = current_user.user_id
 
-    internship = models.Internship(**payload_dict(payload))
+    internship = models.Internship(**internship_data)
     db.add(internship)
     db.commit()
     db.refresh(internship)
@@ -1378,21 +1428,26 @@ def list_internships(
 
 
 @app.post("/applications", tags=["applications"])
-def apply_for_internship(payload: ApplicationCreate, db: Session = Depends(get_db)):
-    student = get_user_by_id(db, payload.student_id)
+def apply_for_internship(
+    payload: ApplicationCreate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Only students can apply for internships")
+    student = current_user
     internship = get_internship_by_id(db, payload.internship_id)
-
-    if student.role != "student":
-        raise HTTPException(status_code=400, detail="Only students can apply for internships")
 
     existing = db.query(models.Application).filter(
         models.Application.internship_id == payload.internship_id,
-        models.Application.student_id == payload.student_id,
+        models.Application.student_id == student.user_id,
     ).first()
     if existing:
         raise HTTPException(status_code=400, detail="Student already applied for this internship")
 
-    application = models.Application(**payload_dict(payload))
+    app_data = payload_dict(payload)
+    app_data["student_id"] = student.user_id
+    application = models.Application(**app_data)
     db.add(application)
     db.flush()
 
@@ -1477,9 +1532,17 @@ def update_application_status(
 
 
 @app.patch("/internships/{internship_id}", tags=["internships"])
-def update_internship(internship_id: int, payload: InternshipCreate, db: Session = Depends(get_db)):
+def update_internship(
+    internship_id: int,
+    payload: InternshipCreate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     internship = get_internship_by_id(db, internship_id)
+    if internship.posted_by != current_user.user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to update this internship")
     updates = payload_dict(payload)
+    updates.pop("posted_by", None)
     for field, value in updates.items():
         if value is not None:
             setattr(internship, field, value)
@@ -1488,8 +1551,14 @@ def update_internship(internship_id: int, payload: InternshipCreate, db: Session
 
 
 @app.delete("/internships/{internship_id}", tags=["internships"])
-def delete_internship(internship_id: int, db: Session = Depends(get_db)):
+def delete_internship(
+    internship_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     internship = get_internship_by_id(db, internship_id)
+    if internship.posted_by != current_user.user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to delete this internship")
     # Delete related applications first to avoid foreign key constraint errors
     db.query(models.Application).filter(
         models.Application.internship_id == internship_id
@@ -1500,8 +1569,14 @@ def delete_internship(internship_id: int, db: Session = Depends(get_db)):
 
 
 @app.delete("/applications/{application_id}", tags=["applications"])
-def delete_application(application_id: int, db: Session = Depends(get_db)):
+def delete_application(
+    application_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     application = get_application_by_id(db, application_id)
+    if application.student_id != current_user.user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to delete this application")
     db.delete(application)
     db.commit()
     return {"status": "deleted"}
@@ -1511,23 +1586,41 @@ def delete_application(application_id: int, db: Session = Depends(get_db)):
 def list_applications(
     internship_id: Optional[int] = None,
     student_id: Optional[int] = None,
+    current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     query = db.query(models.Application)
+    if current_user.role == "student":
+        query = query.filter(models.Application.student_id == current_user.user_id)
+    elif current_user.role == "alumni":
+        my_ids = [
+            i_id for (i_id,) in db.query(models.Internship.internship_id)
+            .filter(models.Internship.posted_by == current_user.user_id)
+            .all()
+        ]
+        query = query.filter(models.Application.internship_id.in_(my_ids))
+    elif current_user.role not in {"admin", "staff"}:
+        raise HTTPException(status_code=403, detail="Not authorized to view applications")
     if internship_id:
         query = query.filter(models.Application.internship_id == internship_id)
-    if student_id:
+    if student_id and current_user.role in {"admin", "staff"}:
         query = query.filter(models.Application.student_id == student_id)
     return query.order_by(models.Application.applied_at.desc()).all()
 
 
 @app.post("/events", tags=["events"])
-def create_event(payload: EventCreate, db: Session = Depends(get_db)):
-    user = get_user_by_id(db, payload.created_by)
-    if user.role not in {"admin", "staff"}:
-        raise HTTPException(status_code=400, detail="Only admin or staff can create events")
+def create_event(
+    payload: EventCreate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role not in {"admin", "staff"}:
+        raise HTTPException(status_code=403, detail="Only admin or staff can create events")
+    user = current_user
+    event_data = payload_dict(payload)
+    event_data["created_by"] = current_user.user_id
 
-    event = models.Event(**payload_dict(payload))
+    event = models.Event(**event_data)
     db.add(event)
     db.commit()
     db.refresh(event)
@@ -1699,11 +1792,16 @@ def delete_connection(
 
 
 @app.post("/announcements")
-def create_announcement(payload: AnnouncementCreate, db: Session = Depends(get_db)):
-    user = get_user_by_id(db, payload.created_by)
-    if user.role != "admin":
-        raise HTTPException(status_code=400, detail="Only admin users can post announcements")
-    announcement = models.Announcement(**payload_dict(payload))
+def create_announcement(
+    payload: AnnouncementCreate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admin users can post announcements")
+    ann_data = payload_dict(payload)
+    ann_data["created_by"] = current_user.user_id
+    announcement = models.Announcement(**ann_data)
     db.add(announcement)
     db.commit()
     db.refresh(announcement)
@@ -1711,14 +1809,25 @@ def create_announcement(payload: AnnouncementCreate, db: Session = Depends(get_d
 
 
 @app.get("/announcements")
-def list_announcements(db: Session = Depends(get_db)):
+def list_announcements(
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     return db.query(models.Announcement).order_by(models.Announcement.created_at.desc()).all()
 
 
 @app.patch("/announcements/{announcement_id}")
-def update_announcement(announcement_id: int, payload: AnnouncementCreate, db: Session = Depends(get_db)):
+def update_announcement(
+    announcement_id: int,
+    payload: AnnouncementCreate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admin users can update announcements")
     announcement = get_announcement_by_id(db, announcement_id)
     updates = payload_dict(payload)
+    updates.pop("created_by", None)
     for field, value in updates.items():
         if value is not None:
             setattr(announcement, field, value)
@@ -1727,7 +1836,13 @@ def update_announcement(announcement_id: int, payload: AnnouncementCreate, db: S
 
 
 @app.delete("/announcements/{announcement_id}")
-def delete_announcement(announcement_id: int, db: Session = Depends(get_db)):
+def delete_announcement(
+    announcement_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admin users can delete announcements")
     announcement = get_announcement_by_id(db, announcement_id)
     db.delete(announcement)
     db.commit()
@@ -1807,12 +1922,18 @@ def list_connections(
 
 
 @app.post("/messages", tags=["messages"])
-def create_message(payload: MessageCreate, db: Session = Depends(get_db)):
-    sender = get_user_by_id(db, payload.sender_id)
+def create_message(
+    payload: MessageCreate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    sender = current_user
     receiver = get_user_by_id(db, payload.receiver_id)
     ensure_connected(db, sender.user_id, receiver.user_id)
 
-    message = models.Message(**payload_dict(payload))
+    msg_data = payload_dict(payload)
+    msg_data["sender_id"] = sender.user_id
+    message = models.Message(**msg_data)
     db.add(message)
 
     # Save to notification DB
@@ -2070,12 +2191,18 @@ def get_unread_count(current_user: models.User = Depends(get_current_user), db: 
 
 
 @app.post("/resources", tags=["resources"])
-def create_resource(payload: ResourceCreate, db: Session = Depends(get_db)):
-    user = get_user_by_id(db, payload.created_by)
-    if user.role not in {"staff", "admin"}:
-        raise HTTPException(status_code=400, detail="Only staff or admin users can create resources")
+def create_resource(
+    payload: ResourceCreate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role not in {"staff", "admin"}:
+        raise HTTPException(status_code=403, detail="Only staff or admin users can create resources")
+    user = current_user
+    res_data = payload_dict(payload)
+    res_data["created_by"] = current_user.user_id
 
-    resource = models.Resource(**payload_dict(payload))
+    resource = models.Resource(**res_data)
     db.add(resource)
     db.commit()
     db.refresh(resource)
@@ -2139,7 +2266,13 @@ def delete_resource(resource_id: int, current_user: models.User = Depends(get_cu
 
 
 @app.post("/notifications")
-def create_notification(payload: NotificationCreate, db: Session = Depends(get_db)):
+def create_notification(
+    payload: NotificationCreate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role not in {"admin", "staff"}:
+        raise HTTPException(status_code=403, detail="Only admin or staff can create notifications")
     get_user_by_id(db, payload.user_id)
     notification = models.Notification(**payload_dict(payload))
     db.add(notification)
@@ -2299,16 +2432,28 @@ def delete_broadcast_logs(
 
 # Parameterized routes LAST — must come after all specific /notifications/* paths
 @app.patch("/notifications/{noti_id}/read")
-def mark_notification_as_read(noti_id: int, db: Session = Depends(get_db)):
+def mark_notification_as_read(
+    noti_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     notification = get_notification_by_id(db, noti_id)
+    if notification.user_id != current_user.user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to modify this notification")
     notification.is_read = True
     db.commit()
     return {"status": "marked_as_read"}
 
 
 @app.delete("/notifications/{noti_id}")
-def delete_notification(noti_id: int, db: Session = Depends(get_db)):
+def delete_notification(
+    noti_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     notification = get_notification_by_id(db, noti_id)
+    if notification.user_id != current_user.user_id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Not authorized to delete this notification")
     db.delete(notification)
     db.commit()
     return {"status": "deleted"}
@@ -2777,8 +2922,11 @@ def update_booking_status(
             is_read=False,
         ))
 
+    previous_status = booking.status
     booking.status = new_status
     db.commit()
+    if new_status == "completed" and previous_status != "completed":
+        _award_points(db, current_user.user_id, "mentorship", 15)
     return {"detail": "Status updated", "meeting_link": booking.slot.meeting_link}
 
 
@@ -3247,6 +3395,11 @@ def _exec_send_message(args: dict, user: models.User, db) -> str:
     if not receiver:
         return f"❌ Could not find a user named '{args.get('receiver_name')}'. Please check the name and try again."
 
+    try:
+        ensure_connected(db, user.user_id, receiver.user_id)
+    except HTTPException as exc:
+        return f"❌ {exc.detail}"
+
     msg = models.Message(
         sender_id=user.user_id,
         receiver_id=receiver.user_id,
@@ -3712,6 +3865,8 @@ def ai_agent(
     # ── Step 1: Try direct keyword intent routing (fast, no AI needed) ────────
     intent = _route_intent(payload.message, current_user, db)
     if intent:
+        if not _tool_allowed_for_role(intent["tool"], current_user.role):
+            return {"reply": f"❌ This action is not available for your role ({current_user.role}).", "source": "guide", "action": None}
         read_only = {"get_connections", "get_available_mentors", "get_internships", "get_user_profile"}
         if intent["tool"] in read_only:
             result = _dispatch_tool(intent["tool"], intent["args"], current_user, db)
@@ -3781,6 +3936,8 @@ def ai_agent(
     # ── Step 3: Check if AI returned a tool call ───────────────────────────────
     action = _parse_action(ai_reply)
     if action and action.get("tool") in _TOOL_NAMES:
+        if not _tool_allowed_for_role(action["tool"], current_user.role):
+            return {"reply": f"❌ This action is not available for your role ({current_user.role}).", "source": "guide", "action": None}
         read_only = {"get_connections", "get_available_mentors", "get_internships"}
         if action["tool"] in read_only:
             result = _dispatch_tool(action["tool"], action.get("args", {}), current_user, db)

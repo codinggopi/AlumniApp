@@ -126,11 +126,11 @@ def ensure_schema_updates():
 
         if "has_document" not in event_columns:
             with engine.begin() as connection:
-                connection.execute(text("ALTER TABLE events ADD COLUMN has_document BOOLEAN DEFAULT 0 NOT NULL"))
+                connection.execute(text("ALTER TABLE events ADD COLUMN has_document BOOLEAN DEFAULT FALSE NOT NULL"))
 
         if "has_photos" not in event_columns:
             with engine.begin() as connection:
-                connection.execute(text("ALTER TABLE events ADD COLUMN has_photos BOOLEAN DEFAULT 0 NOT NULL"))
+                connection.execute(text("ALTER TABLE events ADD COLUMN has_photos BOOLEAN DEFAULT FALSE NOT NULL"))
 
         if "document_url" not in event_columns:
             with engine.begin() as connection:
@@ -150,7 +150,7 @@ def ensure_schema_updates():
         msg_cols = {c["name"] for c in inspector.get_columns("messages")}
         if "is_read" not in msg_cols:
             with engine.begin() as connection:
-                connection.execute(text("ALTER TABLE messages ADD COLUMN is_read BOOLEAN DEFAULT 0 NOT NULL"))
+                connection.execute(text("ALTER TABLE messages ADD COLUMN is_read BOOLEAN DEFAULT FALSE NOT NULL"))
 
     # MentorshipSlot: add meeting_link column if missing
     if "mentorship_slots" in inspector.get_table_names():
