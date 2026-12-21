@@ -42,7 +42,7 @@ jobs:
         run: |
           flutter analyze > analysis.log || true
           cat analysis.log
-          if grep -q "error •" analysis.log; then
+          if grep -Eq "(^|[[:space:]])error[[:space:]]+(•|-)" analysis.log; then
             echo "❌ Flutter analysis failed"
             exit 1
           else
